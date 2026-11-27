@@ -9,10 +9,10 @@ describe('room lobby', () => {
   it('a guest who picks before the host arrives keeps the pick: the host sees it on its welcome', () => {
     let l = emptyLobby();
     const g = join(l, J('guest', 'g1'), null); expect(g.ok).toBe(true); if (!g.ok) return;
-    l = pick(g.lobby, 'guest', { t: 'pick', name: 'Colton', design: { id: 'minotaur' } });
+    l = pick(g.lobby, 'guest', { t: 'pick', name: 'Rook', design: { id: 'minotaur' } });
     const h = join(l, J('host', 'h1'), null); expect(h.ok).toBe(true); if (!h.ok) return;
     expect(h.lobby.guest.design).toEqual({ id: 'minotaur' });
-    expect(h.lobby.guest.name).toBe('Colton');
+    expect(h.lobby.guest.name).toBe('Rook');
     expect(h.lobby.host.connected && h.lobby.guest.connected).toBe(true);
   });
 

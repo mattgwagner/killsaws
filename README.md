@@ -1,7 +1,7 @@
 # KILLSAWS
 
 A browser robot-combat game built around the reboot-era BattleBots
-heavyweights, the BattleBox, and the real rules. Built for Colton.
+heavyweights, the BattleBox, and the real rules. Built for my oldest son.
 
 **Play:** https://killsaws.redleg.dev
 
