@@ -189,3 +189,49 @@ describe('staying off the rail and the deck lip', () => {
     m.dispose();
   }, 30_000);
 });
+
+describe('pin release (#21)', () => {
+  it('the refs separating a 10-count pin records who had to let go', async () => {
+    const m = await Match.create([rosterById('duck')!, rosterById('tombstone')!], { seed: 3, hazards: false, humans: [true, true] });
+    while (m.phase !== 'fight') m.step();
+    const [a, v] = m.bots;
+    // the victim against the east wall, the attacker nose-on behind it
+    const vx = HALF - RAIL_DEPTH - v.half.x - 0.05;
+    v.body.setTranslation({ x: vx, y: v.pos.y, z: 0 }, true);
+    a.body.setTranslation({ x: vx - v.half.x - a.half.x - 0.03, y: a.pos.y, z: 0 }, true);
+    a.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    v.internals.driveL = 0; v.internals.driveR = 0; // can't drive away: held while touched
+    while (!m.released && m.fightTime < 20 && !m.result) {
+      m.setInput(0, { throttle: 1, turn: 0, weapon: false });
+      m.setInput(1, NO_INPUT);
+      m.step();
+    }
+    expect(m.released?.attacker).toBe(0);
+    expect(m.released!.at).toBeGreaterThan(10 - 0.5);
+    m.dispose();
+  }, 60_000);
+
+  it('an AI the refs just separated backs off instead of pinning again', async () => {
+    const m = await Match.create([rosterById('duck')!, rosterById('tombstone')!], { seed: 3, hazards: false, humans: [false, true] });
+    const ai = new BotAI(0, 'champion', 3);
+    while (m.phase !== 'fight') m.step();
+    const [a, v] = m.bots;
+    a.body.setTranslation({ x: 0, y: a.pos.y, z: 0 }, true);
+    a.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    v.body.setTranslation({ x: a.half.x + v.half.x + 0.3, y: v.pos.y, z: 0 }, true);
+    v.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    // as the refs leave it: pushed apart, the count over
+    m.released = { attacker: 0, at: m.fightTime };
+    const from = m.fightTime;
+    let touched = false;
+    while (m.fightTime - from < 3 && !m.result) {
+      m.setInput(0, ai.think(m, DT));
+      m.setInput(1, NO_INPUT);
+      m.step();
+      if (m.touching(a, v)) touched = true;
+    }
+    expect(touched, 'drove straight back in within 3 s of the release').toBe(false);
+    m.dispose();
+  }, 60_000);
+});

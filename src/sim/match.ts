@@ -111,6 +111,8 @@ export class Match {
   private deckCountdown: { bot: number; t: number } | null = null;
   /** restraint limit: a robot holding a helpless opponent gets a 10 count, then the refs separate them */
   pin: { attacker: number; t: number } | null = null;
+  /** the last time the refs separated a pin: the robot that had to let go, and the fight time it did */
+  released: { attacker: number; at: number } | null = null;
   result: MatchResult | null = null;
   private saws: { id: string; rise: number; angle: number; cooldown: number; hold: number; hit: number[] }[];
   private screws: { id: string; body: RAPIERNS.RigidBody; angle: number; axis: 'x' | 'z'; dir: number; deck: boolean }[] = [];
@@ -544,6 +546,7 @@ export class Match {
         a.body.setLinvel({ x: -d.x * 1.5, y: 0, z: -d.z * 1.5 }, true);
         v.body.setLinvel({ x: d.x * 2.5, y: 1.5, z: d.z * 2.5 }, true);
         this.events.push({ type: 'separate', bot: a.index });
+        this.released = { attacker: a.index, at: this.fightTime };
         this.pin = null;
       }
     } else if (this.pin) {

@@ -121,6 +121,9 @@ function weaponWorks(b: BotRuntime) {
   return true;
 }
 
+/** s an AI backs away after the refs separate its pin, before it may engage again (the release rule) */
+const RELEASE_BACKOFF = 3;
+
 export class BotAI {
   /** the clock and the cards, re-read every tick */
   mode: ClockMode = 'plan';
@@ -131,6 +134,8 @@ export class BotAI {
   private reverseT = 0;
   private reverseTurn = 1;
   private retreatT = 0;
+  /** fight time of the last refs' separation this robot has backed off from */
+  private releasedAt = -1;
   private circleDir: number;
   private rand: () => number;
   private lastWeapon = false;
@@ -296,6 +301,11 @@ export class BotAI {
       this.retreatT = 0.9 * cfg.execution;
     }
     if (!down(op) || m.ko?.bot === op.index) this.downT = 0; // a count that won't start (beached on the rail) means finish them
+    // the refs just made us let go of a pin: back off and let them drive away instead of pinning again
+    if (m.released?.attacker === this.index && m.released.at !== this.releasedAt) {
+      this.releasedAt = m.released.at;
+      this.retreatT = Math.max(this.retreatT, RELEASE_BACKOFF);
+    }
     if (this.retreatT > 0) {
       this.retreatT -= dt;
       awayFrom(op0.x, op0.z, 0.6);
