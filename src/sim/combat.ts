@@ -6,7 +6,7 @@
 import type RAPIERNS from '@dimforge/rapier3d-compat';
 import { RAPIER, COLLIDE } from './physics';
 import { ActuatorState, BotRuntime, Face, ColliderTag, Internals, TagMap } from './bot';
-import { MATERIALS } from './parts';
+import { IN, MATERIALS } from './parts';
 import type { FlipperWeapon } from './design';
 import { Plate, plateOf, plateSamples } from './plate';
 import { V3, add, clamp, cross, dot, len, madd, norm, rotate, scale, sub, v3 } from './vec';
@@ -462,6 +462,61 @@ function engagementOf(act: ActuatorState, t: BotRuntime): Engagement {
 /** Arm lifted / jaw opened: the next contact is a new engagement. */
 function disengage(act: ActuatorState) { engagements.delete(act); }
 
+/** Where a lowering saw blade meets another robot: arm position, the target, the contact point (world) and its cut-map cell. */
+interface SawStop { pos: number; target: BotRuntime | null; at: V3 | null; cell: string | null }
+const NO_STOP: SawStop = { pos: 1, target: null, at: null, cell: null };
+/** Saw blade rim sample offsets along the arm, as a fraction of the blade radius (about 2 cm apart on a 13 in blade). */
+const SAW_RIM = Array.from({ length: 17 }, (_, i) => -0.96 + (i * 1.92) / 16);
+/**
+ * Saw arms: how far (0..1, rest to strike) the arm can come down before the blade's rim sits on
+ * another robot, allowing the depth already cut at that spot. Rays drop straight down (in the
+ * attacker's frame) through the blade's lower rim; `target` is null when nothing is under it.
+ */
+function sawStop(ctx: CombatContext, a: BotRuntime, act: ActuatorState): SawStop {
+  const bp = a.design.chassis.blueprint;
+  const arm = bp?.arm;
+  if (!bp || !arm) return NO_STOP;
+  const D = Math.PI / 180;
+  const rest = arm.rest * D, strike = arm.strike * D;
+  const r = (arm.head.size[0] * IN) / 2;
+  const len = arm.length * IN;
+  const px = arm.pivot[0] * IN, py = (bp.height * IN) / 2 + arm.pivot[1] * IN;
+  const down = a.dirWorld(v3(0, -1, 0));
+  let ang = rest + (strike - rest) * act.pos;
+  let best: { ang: number; target: BotRuntime; at: V3; cell: string } | null = null;
+  // the rim's x moves a little with the angle: solve, then re-aim the rays once at the answer,
+  // keeping the higher stop of the two so an edge the re-aimed rays slip past still holds the blade
+  for (let pass = 0; pass < 2; pass++) {
+    const hx = px + Math.cos(ang) * len;
+    for (const f of SAW_RIM) {
+      const dx = f * r, sag = Math.sqrt(r * r - dx * dx);
+      const top = py + len + r;
+      const hit = ctx.world.castRay(new RAPIER.Ray(a.toWorld(v3(hx + dx, top, 0)), down), top - py + len + r, true, undefined, undefined, undefined, a.body, (col) => {
+        const tag = ctx.tags.get(col.handle);
+        return !!tag?.bot && tag.bot !== a;
+      });
+      if (!hit) continue;
+      const t = ctx.tags.get(hit.collider.handle)!.bot!;
+      const surf = top - hit.timeOfImpact;
+      const cut = engagementOf(act, t);
+      const at = a.toWorld(v3(hx + dx, surf, 0));
+      const tip = rotateInv(t, sub(at, t.pos));
+      const cell = `${Math.round(tip.x / SAW_CHORD)},${Math.round(tip.z / SAW_CHORD)}`;
+      const depth = cut.cells.get(cell) ?? 0;
+      // rim bottom at angle θ: py + len·sinθ − sag = surf − depth
+      const s = (surf - depth + sag - py) / len;
+      if (s >= 1) { best = { ang: rest, target: t, at, cell }; break; }
+      if (s <= -1) continue;
+      const th = Math.asin(s);
+      if (th > strike && (!best || th > best.ang)) best = { ang: Math.min(th, rest), target: t, at, cell };
+    }
+    if (!best) break;
+    ang = best.ang;
+  }
+  if (!best) return NO_STOP;
+  return { pos: clamp((best.ang - rest) / (strike - rest), 0, 1), target: best.target, at: best.at, cell: best.cell };
+}
+
 /** Flippers, lifters, hammers, axes, saw arms and crushers. */
 export function actuatorStep(ctx: CombatContext, a: BotRuntime, dt: number) {
   const act = a.actuator;
@@ -496,13 +551,16 @@ export function actuatorStep(ctx: CombatContext, a: BotRuntime, dt: number) {
       const target = inp.weapon && working ? 1 : 0;
       act.pos += clamp(target - act.pos, -dt / (w.swingTime * 0.8), dt / w.swingTime);
       act.sawAngle += ((w.sawRpm ?? 4000) * Math.PI * 2 / 60) * dt * (working ? 1 : 0);
-      if (act.pos > 0.75) {
-        const zc = a.toWorld(v3(L / 2 + w.armLength * 0.45, H / 2 + 0.05, 0));
-        const targets = overlapBots(ctx, a, zc, v3(w.armLength * 0.4, 0.25, 0.14));
+      // the blade comes down onto whatever is under it and stops there, a cut's depth into the plate
+      const stop = act.pos > 0 || target === 1 ? sawStop(ctx, a, act) : NO_STOP;
+      if (stop.target) act.pos = Math.min(act.pos, stop.pos);
+      // cutting needs the saw held down and running, with the blade on the plate
+      const touching = target === 1 && !!stop.target && act.pos >= stop.pos - 1e-3;
+      if (touching) {
         act.timer += dt;
-        for (const [t] of targets) {
-          const pt = madd(t.comWorld, v3(0, 1, 0), t.half.y);
-          const face = faceAt(t, a.toWorld(v3(L / 2 + w.armLength * 0.5, H, 0))) === 'bottom' ? 'bottom' : 'top';
+        const t = stop.target!, pt = stop.at!;
+        {
+          const face = faceAt(t, pt) === 'bottom' ? 'bottom' : 'top';
           const cut = engagementOf(act, t);
           const hard = MATERIALS[t.panels[face].material as keyof typeof MATERIALS]?.hardness ?? 0.7;
           const rpm = (w.sawRpm ?? 4000) / 4000;
@@ -512,8 +570,7 @@ export function actuatorStep(ctx: CombatContext, a: BotRuntime, dt: number) {
           // where the blade bites on the target's plate, on a grid the size of the blade's contact chord.
           // Each spot cuts down at the feed rate (no faster than the motor can drive the teeth) until the
           // blade bottoms out; going back over a spot that is already cut finds nothing new.
-          const tip = rotateInv(t, sub(a.toWorld(v3(L / 2 + w.armLength, 0, 0)), t.pos));
-          const cell = `${Math.round(tip.x / SAW_CHORD)},${Math.round(tip.z / SAW_CHORD)}`;
+          const cell = stop.cell!;
           const was = cut.cells.get(cell) ?? 0;
           const feed = Math.min(SAW_FEED * rpm / (0.3 + hard), SAW_MOTOR_W / SAW_J_PER_M) * a.internals.weapon;
           const plunge = Math.min(SAW_DEPTH - was, feed * dt);
@@ -523,10 +580,12 @@ export function actuatorStep(ctx: CombatContext, a: BotRuntime, dt: number) {
           t.impulse(v3(0, -900 * dt, 0), pt);
           if (act.timer > 0.05) {
             act.timer = 0;
-            ctx.emit({ type: 'hit', kind: 'saw', pos: a.toWorld(v3(L / 2 + w.armLength * 0.6, H / 2, 0)), dir: up, energy: Math.max(joules, 450 * a.internals.weapon), impulse: 0, attacker: a.index, target: t.index, face: 'top', material: t.panels.top.material });
+            ctx.emit({ type: 'hit', kind: 'saw', pos: pt, dir: up, energy: Math.max(joules, 450 * a.internals.weapon), impulse: 0, attacker: a.index, target: t.index, face: 'top', material: t.panels.top.material });
           }
         }
-      } else if (act.pos < 0.5) disengage(act);
+        // off the plate for a tick (the cut deepening, the target bouncing or sliding along the blade) is
+        // still the same lowering; only lifting the arm ends it, so the drop lands once
+      } else if (target === 0 && act.pos < 0.5) disengage(act);
       return;
     }
     if (act.phase === 'rest' && pressed && working && act.cooldown <= 0) {

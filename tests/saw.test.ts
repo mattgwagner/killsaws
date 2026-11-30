@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { Match } from '../src/sim/match';
 import { rosterById } from '../src/sim/roster';
+import { armHead, frameOf } from '../src/sim/blueprint';
+import { IN } from '../src/sim/parts';
 
 /** Attacker at the origin facing +x, the target parked nose-on in front of its weapon, nobody driving. */
 async function setup(attacker: string, target = 'duck') {
@@ -57,6 +59,70 @@ describe('saw arm (#10)', () => {
     const again = dealt(m) - held;
     expect(again).toBeGreaterThan(w.energy * 0.5);
     expect(again).toBeLessThan(w.energy * 1.1 + 1000);
+    m.dispose();
+  }, 60_000);
+});
+
+describe('saw arm stops on the target (#20)', () => {
+  // the blade used to swing to its strike angle whatever was under it, through the other robot's deck
+  for (const id of ['skorpios', 'sawblaze']) {
+    it(`${id}: a held saw rests on the target's top, no deeper than a full cut (3 cm)`, async () => {
+      const m = await setup(id);
+      const [a, t] = m.bots;
+      const bp = a.design.chassis.blueprint!, arm = bp.arm!;
+      run(m, 4, true);
+      const deg = arm.rest + (arm.strike - arm.rest) * a.actuator!.pos;
+      const head = armHead(bp, deg), r = (arm.head.size[0] * IN) / 2;
+      const f = frameOf(t.design.chassis.blueprint!);
+      // every point along the blade's lower rim that is over the target's deck, against the deck under it
+      let closest = Infinity;
+      for (let i = -20; i <= 20; i++) {
+        const dx = (i / 20) * r * 0.98;
+        const rim = a.toWorld({ x: head.x + dx, y: head.y - Math.sqrt(r * r - dx * dx), z: 0 });
+        const under = t.toLocal(rim);
+        if (under.x < f.minX || under.x > f.maxX) continue;
+        const gap = rim.y - t.toWorld({ x: under.x, y: f.top(under.x), z: under.z }).y;
+        expect(gap, `the blade sank through the deck at ${dx.toFixed(3)} m along the rim`).toBeGreaterThan(-0.03 - 0.005);
+        closest = Math.min(closest, gap);
+      }
+      expect(closest, 'the blade came down onto the deck').toBeLessThan(0.01);
+      m.dispose();
+    }, 60_000);
+
+    it(`${id}: with nothing under it the arm still comes all the way down`, async () => {
+      const m = await setup(id);
+      const t = m.bots[1];
+      t.body.setTranslation({ x: 3, y: t.pos.y, z: 2 }, true);
+      run(m, 1, true);
+      expect(m.bots[0].actuator!.pos).toBeCloseTo(1, 3);
+      expect(m.bots[0].damageDealt).toBe(0);
+      m.dispose();
+    }, 60_000);
+  }
+});
+
+describe('saw arm cuts only when held, and sinks into its own cut (#20 review)', () => {
+  it('sawblaze: a target up on the scoop under the parked blade takes no saw damage with the weapon off', async () => {
+    const m = await setup('sawblaze');
+    const t = m.bots[1];
+    const y = t.pos.y + 0.15, x = t.pos.x - 0.05;
+    for (let i = 0; i < 480; i++) {
+      t.body.setTranslation({ x, y, z: 0 }, true);
+      t.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      m.setInput(0, { throttle: 0, turn: 0, weapon: false });
+      m.setInput(1, { throttle: 0, turn: 0, weapon: false });
+      m.step();
+    }
+    expect(m.bots[0].damageDealt).toBe(0);
+    m.dispose();
+  }, 60_000);
+
+  it('skorpios: holding the saw down, the arm comes lower as the blade cuts in', async () => {
+    const m = await setup('skorpios');
+    run(m, 1, true);
+    const first = m.bots[0].actuator!.pos;
+    run(m, 7, true);
+    expect(m.bots[0].actuator!.pos).toBeGreaterThan(first + 0.005);
     m.dispose();
   }, 60_000);
 });
