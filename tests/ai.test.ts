@@ -209,6 +209,14 @@ describe('pin release (#21)', () => {
     }
     expect(m.released?.attacker).toBe(0);
     expect(m.released!.at).toBeGreaterThan(10 - 0.5);
+    // the shove takes a moment to part them: no fresh 10 count (and HUD pin banner) while it does
+    const at = m.fightTime;
+    while (m.fightTime - at < 0.9 && !m.result) {
+      m.setInput(0, NO_INPUT);
+      m.setInput(1, NO_INPUT);
+      m.step();
+      expect(m.pin, 'a new pin started right after the release').toBeNull();
+    }
     m.dispose();
   }, 60_000);
 

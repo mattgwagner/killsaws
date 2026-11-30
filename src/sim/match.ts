@@ -18,6 +18,8 @@ export const DT = 1 / 240;
 export const MATCH_SECONDS = 180;
 export const COUNTDOWN_SECONDS = 3;
 export const KO_COUNT_SECONDS = 10;
+/** s after the refs separate a pin before the same robot touching its victim starts a new count (the shove parting them) */
+const RELEASE_GRACE = 1;
 const INTERNAL_PARTS = Object.keys(INTERNAL_HP) as (keyof Internals)[];
 
 export type Phase = 'countdown' | 'fight' | 'over';
@@ -533,7 +535,9 @@ export class Match {
       }
     }
     // pin / lift / grapple limit
-    if (held && !this.ko) {
+    // the refs' shove takes a moment to part them: still touching just after a release is not a new pin
+    const parting = held && this.released?.attacker === held.attacker.index && this.fightTime - this.released.at < RELEASE_GRACE;
+    if (held && !this.ko && !parting) {
       if (!this.pin || this.pin.attacker !== held.attacker.index) {
         this.pin = { attacker: held.attacker.index, t: 0 };
         this.events.push({ type: 'pin-start', bot: held.attacker.index });

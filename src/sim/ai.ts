@@ -178,6 +178,12 @@ export class BotAI {
     const prof = (this.plan ??= driverFor(me.design));
     const out: BotInput = { throttle: 0, turn: 0, weapon: false, alt: false };
     if (m.phase !== 'fight') return out;
+    // the refs just made us let go of a pin: back off and let them drive away instead of pinning again
+    // (latched here, ahead of the self-right and settle returns; the retreat itself runs once we're upright)
+    if (m.released?.attacker === this.index && m.released.at !== this.releasedAt) {
+      this.releasedAt = m.released.at;
+      this.retreatT = Math.max(this.retreatT, RELEASE_BACKOFF);
+    }
     const cfg = this.cfg;
     const t = m.time;
     const op0 = op.pos;
@@ -301,11 +307,6 @@ export class BotAI {
       this.retreatT = 0.9 * cfg.execution;
     }
     if (!down(op) || m.ko?.bot === op.index) this.downT = 0; // a count that won't start (beached on the rail) means finish them
-    // the refs just made us let go of a pin: back off and let them drive away instead of pinning again
-    if (m.released?.attacker === this.index && m.released.at !== this.releasedAt) {
-      this.releasedAt = m.released.at;
-      this.retreatT = Math.max(this.retreatT, RELEASE_BACKOFF);
-    }
     if (this.retreatT > 0) {
       this.retreatT -= dt;
       awayFrom(op0.x, op0.z, 0.6);
